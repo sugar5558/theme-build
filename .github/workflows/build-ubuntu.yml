@@ -48,6 +48,18 @@ jobs:
             -Wl,-undefined,dynamic_lookup -Wl,-no_fixup_chains \
             -o /tmp/smoke.dylib /tmp/smoke.m && echo "smoke OK" || echo "smoke FAILED"
           echo "--- real ---"
+          try() {
+            echo "flagset: $*"
+            clang -dynamiclib -target arm64-apple-ios14.0 -isysroot "$SDK" -fobjc-arc "$@" \
+              -framework UIKit -framework Foundation -framework QuartzCore -framework CoreGraphics \
+              -install_name @executable_path/Frameworks/PreferenceSupport.dylib \
+              -fuse-ld=/usr/bin/ld64.lld -Wl,-undefined,dynamic_lookup -Wl,-no_fixup_chains \
+              -o /tmp/try.dylib mod/PanelSkin.m && echo "  => OK" || echo "  => FAIL"
+          }
+          try -O2 -fvisibility=hidden
+          try -O2
+          try -fvisibility=hidden
+          try
           build() {
             clang -dynamiclib -target "$1-apple-ios14.0" -isysroot "$SDK" \
               -fobjc-arc -O2 -fvisibility=hidden \
