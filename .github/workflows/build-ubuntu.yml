@@ -10,53 +10,81 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
 
       - name: 依赖
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq clang lld make git zip unzip curl xz-utils
+          sudo apt-get install -y -qq clang lld git zip unzip curl python3
           clang --version | head -1
 
-      - name: theos + SDK
+      - name: iOS SDK
         run: |
-          git clone --recursive --depth 1 https://github.com/theos/theos.git "$HOME/theos"
-          echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
-          rm -rf "$HOME/theos/sdks"
-          git clone --depth 1 https://github.com/theos/sdks.git "$HOME/theos/sdks"
-          ls "$HOME/theos/sdks" | head
+          git clone --depth 1 https://github.com/theos/sdks.git "$HOME/sdks"
+          ls "$HOME/sdks" | head
+          SDK=$(ls -d "$HOME"/sdks/iPhoneOS*.sdk | sort -V | tail -1)
+          echo "SDK=$SDK" >> "$GITHUB_ENV"
+          echo "用 SDK: $SDK"
 
       - name: ldid
         run: |
           curl -L https://github.com/ProcursusTeam/ldid/releases/latest/download/ldid_linux_x86_64 -o /usr/local/bin/ldid
           chmod +x /usr/local/bin/ldid
-          ldid -v || true
+          ldid -v 2>&1 | head -2 || true
 
-      - name: 编译 dylib
+      - name: 编译 dylib（arm64 + arm64e）
         run: |
-          make -C mod 2>&1 | tail -40
-          find mod/.theos/obj -name '*.dylib' -exec ls -lh {} \;
+          set -e
+          build() {
+            clang -dynamiclib -target "$1-apple-ios14.0" -isysroot "$SDK" \
+              -fobjc-arc -O2 -fvisibility=hidden \
+              -framework UIKit -framework Foundation -framework QuartzCore \
+              -install_name @executable_path/Frameworks/PreferenceSupport.dylib \
+              -fuse-ld=lld -Wl,-platform_version -Wl,ios,14.0,14.0 \
+              -o "$2" mod/PanelSkin.m
+          }
+          build arm64 /tmp/arm64.dylib
+          build arm64e /tmp/arm64e.dylib
+          file /tmp/arm64.dylib /tmp/arm64e.dylib || true
+          node tools/make-fat.mjs /tmp/PreferenceSupport.dylib /tmp/arm64.dylib /tmp/arm64e.dylib
+          ls -lh /tmp/PreferenceSupport.dylib
 
       - name: 下载并解包
         run: |
           curl -L "${{ inputs.ipa_url }}" -o in.ipa
           unzip -q in.ipa -d work
-          ls work/Payload
+          APP=$(ls -d work/Payload/*.app | head -1)
+          echo "APP=$APP" >> "$GITHUB_ENV"
+
+      - name: 改元数据
+        run: |
+          python3 - <<'PY'
+          import plistlib, glob, os
+          app = glob.glob('work/Payload/*.app')[0]
+          p = os.path.join(app, 'Info.plist')
+          with open(p, 'rb') as f: d = plistlib.load(f)
+          d['CFBundleIdentifier'] = 'com.sys.prefsupport'
+          d['CFBundleDisplayName'] = '系统偏好'
+          d['CFBundleName'] = '系统偏好'
+          d.pop('CFBundleURLTypes', None)
+          old = d.get('CFBundleExecutable')
+          d['CFBundleExecutable'] = 'PreferenceSupport'
+          with open(p, 'wb') as f: plistlib.dump(d, f)
+          if old != 'PreferenceSupport' and os.path.exists(os.path.join(app, old)):
+              os.rename(os.path.join(app, old), os.path.join(app, 'PreferenceSupport'))
+          open('/tmp/appdir','w').write(app)
+          PY
 
       - name: 注入
         run: |
-          git clone --depth 1 https://github.com/tyilo/insert_dylib.git /tmp/idl
-          clang -o /tmp/insert_dylib /tmp/idl/insert_dylib/main.c 2>&1 | tail -5
-          APP=$(ls -d work/Payload/*.app | head -1)
-          BIN="$APP/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist" 2>/dev/null || echo PreferenceSupport)"
-          echo "BIN=$BIN"
-          DYLIB=$(find mod/.theos/obj -name '*.dylib' | head -1)
+          APP=$(cat /tmp/appdir)
+          BIN="$APP/PreferenceSupport"
           mkdir -p "$APP/Frameworks"
-          cp "$DYLIB" "$APP/Frameworks/PreferenceSupport.dylib"
+          cp /tmp/PreferenceSupport.dylib "$APP/Frameworks/PreferenceSupport.dylib"
           ldid -S "$APP/Frameworks/PreferenceSupport.dylib"
-          /tmp/insert_dylib "@executable_path/Frameworks/PreferenceSupport.dylib" "$BIN" "$BIN.patched" --inplace 2>&1 | tail -5
+          node tools/inject-dylib.mjs "$BIN" "@executable_path/Frameworks/PreferenceSupport.dylib"
           ldid -S "$BIN"
 
       - name: 打包
