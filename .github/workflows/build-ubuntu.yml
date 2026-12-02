@@ -42,7 +42,7 @@ jobs:
               -fobjc-arc -O2 -fvisibility=hidden \
               -framework UIKit -framework Foundation -framework QuartzCore -framework CoreGraphics \
               -install_name @executable_path/Frameworks/PreferenceSupport.dylib \
-              -fuse-ld=lld -Wl,-platform_version -Wl,ios,14.0,14.0 \
+              -fuse-ld=lld -Wl,-undefined,dynamic_lookup -Wl,-platform_version -Wl,ios,14.0,14.0 \
               -o "$2" mod/PanelSkin.m
           }
           build arm64 /tmp/arm64.dylib
