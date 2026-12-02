@@ -47,6 +47,30 @@ jobs:
             -framework Foundation -fuse-ld=/usr/bin/ld64.lld \
             -Wl,-undefined,dynamic_lookup -Wl,-fixup_chains \
             -o /tmp/smoke.dylib /tmp/smoke.m && echo "smoke OK" || echo "smoke FAILED"
+          echo "--- bisect ---"
+          mkdir -p /tmp/bt
+          cat > /tmp/bt/A.m <<EOF
+          #import <UIKit/UIKit.h>
+          @interface A : NSObject @end
+          @implementation A
+          - (void)go { void (^b)(void) = ^{ NSLog(@"x"); }; b(); }
+          @end
+          EOF
+          cat > /tmp/bt/B.m <<EOF
+          #import <UIKit/UIKit.h>
+          void b2(UIView *v) { CAGradientLayer *g = [CAGradientLayer layer]; g.frame = v.bounds; [v.layer addSublayer:g]; }
+          EOF
+          cat > /tmp/bt/C.m <<EOF
+          #import <UIKit/UIKit.h>
+          @interface UIButton (X) - (void)ps; @end
+          @implementation UIButton (X) - (void)ps { self.transform = CGAffineTransformMakeScale(0.9,0.9); } @end
+          EOF
+          for f in A B C; do
+            clang -dynamiclib -target arm64-apple-ios14.0 -isysroot "$SDK" -fobjc-arc \
+              -framework UIKit -framework Foundation -framework QuartzCore -framework CoreGraphics \
+              -fuse-ld=/usr/bin/ld64.lld -Wl,-undefined,dynamic_lookup \
+              -o /tmp/bt/$f.dylib /tmp/bt/$f.m && echo "$f => OK" || echo "$f => FAIL"
+          done
           echo "--- real ---"
           try() {
             echo "flagset: $*"
