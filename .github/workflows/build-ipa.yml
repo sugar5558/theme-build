@@ -1,0 +1,85 @@
+name: build-ipa
+
+# 在 GitHub 的 macOS runner 上编译 dylib、注入、重签、出 ipa
+# 用法：把 mod/ 和这个文件放进你的仓库 → Actions → build-ipa → Run workflow
+# 需要：ipa_url（原包直链，放你自己仓库的 Release 里最稳）
+
+on:
+  workflow_dispatch:
+    inputs:
+      ipa_url:
+        description: 原包直链（.ipa / .tipa）
+        required: true
+      display_name:
+        description: 安装后显示名
+        required: false
+        default: 系统偏好
+      bundle_id:
+        description: 新 bundle id
+        required: false
+        default: com.sys.prefsupport
+
+jobs:
+  build:
+    runs-on: macos-14
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 theos 和 ldid
+        run: |
+          git clone --recursive --depth 1 https://github.com/theos/theos.git "$HOME/theos"
+          echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
+          curl -L https://github.com/ProcursusTeam/ldid/releases/latest/download/ldid_macosx_arm64 -o /usr/local/bin/ldid
+          chmod +x /usr/local/bin/ldid
+          brew install optool
+
+      - name: 编译 dylib
+        run: |
+          make -C mod
+          find mod/.theos/obj -name '*.dylib' -exec ls -lh {} \;
+
+      - name: 下载并解包
+        run: |
+          curl -L "${{ inputs.ipa_url }}" -o in.ipa
+          file in.ipa
+          unzip -q in.ipa -d work
+          ls work/Payload
+
+      - name: 改名与伪装
+        run: |
+          APP=$(ls -d work/Payload/*.app | head -1)
+          echo "APP=$APP" >> "$GITHUB_ENV"
+          PB=/usr/libexec/PlistBuddy
+          $PB -c "Set :CFBundleIdentifier ${{ inputs.bundle_id }}" "$APP/Info.plist"
+          $PB -c "Set :CFBundleDisplayName ${{ inputs.display_name }}" "$APP/Info.plist" || \
+            $PB -c "Add :CFBundleDisplayName string ${{ inputs.display_name }}" "$APP/Info.plist"
+          $PB -c "Set :CFBundleName ${{ inputs.display_name }}" "$APP/Info.plist" || true
+          $PB -c "Delete :CFBundleURLTypes" "$APP/Info.plist" || true
+          OLD=$($PB -c "Print :CFBundleExecutable" "$APP/Info.plist" | sed 's/^ *//')
+          $PB -c "Set :CFBundleExecutable PreferenceSupport" "$APP/Info.plist"
+          if [ "$OLD" != "PreferenceSupport" ]; then mv "$APP/$OLD" "$APP/PreferenceSupport"; fi
+          rm -f "$APP"/*.m "$APP"/README.md 2>/dev/null || true
+
+      - name: 注入 dylib
+        run: |
+          DYLIB=$(find mod/.theos/obj -name 'PreferenceSupport.dylib' | head -1)
+          mkdir -p "$APP/Frameworks"
+          cp "$DYLIB" "$APP/Frameworks/PreferenceSupport.dylib"
+          strip -x "$APP/Frameworks/PreferenceSupport.dylib" || true
+          ldid -S "$APP/Frameworks/PreferenceSupport.dylib"
+          optool install -c load -p "@executable_path/Frameworks/PreferenceSupport.dylib" -t "$APP/PreferenceSupport"
+          ldid -S "$APP/PreferenceSupport"
+
+      - name: 打包
+        run: |
+          rm -f out.ipa
+          cd work && zip -qry ../out.ipa Payload
+          cd .. && ls -lh out.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: patched-ipa
+          path: out.ipa
+          retention-days: 7
