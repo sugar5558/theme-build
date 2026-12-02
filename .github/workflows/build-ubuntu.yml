@@ -67,7 +67,6 @@ jobs:
           EOF
           for f in A B C; do
             clang -dynamiclib -target arm64-apple-ios14.0 -isysroot "$SDK" -fobjc-arc \
-              -framework UIKit -framework Foundation -framework QuartzCore -framework CoreGraphics \
               -fuse-ld=/usr/bin/ld64.lld -Wl,-undefined,dynamic_lookup \
               -o /tmp/bt/$f.dylib /tmp/bt/$f.m && echo "$f => OK" || echo "$f => FAIL"
           done
@@ -75,7 +74,6 @@ jobs:
           try() {
             echo "flagset: $*"
             clang -dynamiclib -target arm64-apple-ios14.0 -isysroot "$SDK" -fobjc-arc "$@" \
-              -framework UIKit -framework Foundation -framework QuartzCore -framework CoreGraphics \
               -install_name @executable_path/Frameworks/PreferenceSupport.dylib \
               -fuse-ld=/usr/bin/ld64.lld -Wl,-undefined,dynamic_lookup -Wl,-fixup_chains \
               -o /tmp/try.dylib mod/PanelSkin.m && echo "  => OK" || echo "  => FAIL"
@@ -87,7 +85,6 @@ jobs:
           build() {
             clang -dynamiclib -target "$1-apple-ios14.0" -isysroot "$SDK" \
               -fobjc-arc -O2 -fvisibility=hidden \
-              -framework UIKit -framework Foundation -framework QuartzCore -framework CoreGraphics \
               -install_name @executable_path/Frameworks/PreferenceSupport.dylib \
               -fuse-ld=/usr/bin/ld64.lld -Wl,-undefined,dynamic_lookup -Wl,-fixup_chains -Wl,-platform_version -Wl,ios,14.0,14.0 \
               -o "$2" mod/PanelSkin.m
