@@ -19,6 +19,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq clang lld git zip unzip curl python3
           clang --version | head -1
+          ls -l /usr/bin/ld64.lld 2>/dev/null || echo "no ld64.lld"
 
       - name: iOS SDK
         run: |
@@ -42,7 +43,7 @@ jobs:
               -fobjc-arc -O2 -fvisibility=hidden \
               -framework UIKit -framework Foundation -framework QuartzCore -framework CoreGraphics \
               -install_name @executable_path/Frameworks/PreferenceSupport.dylib \
-              -fuse-ld=lld -Wl,-undefined,dynamic_lookup -Wl,-platform_version -Wl,ios,14.0,14.0 \
+              -fuse-ld=/usr/bin/ld64.lld -Wl,-undefined,dynamic_lookup -Wl,-platform_version -Wl,ios,14.0,14.0 \
               -o "$2" mod/PanelSkin.m
           }
           build arm64 /tmp/arm64.dylib
